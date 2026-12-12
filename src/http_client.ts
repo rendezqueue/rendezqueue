@@ -1,6 +1,6 @@
 import type { ClientState, Mode, RendezqueueClient } from "./client.js";
 import type { Message } from "./plyswap.js";
-import { REQUEST_LIMIT, RESPONSE_LIMIT, REJECTION, decodeResponse, encodeRequest } from "./plyswap_wire.js";
+import { RESPONSE_LIMIT, REJECTION, decodeResponse, encodePublication } from "./plyswap_wire.js";
 
 interface PollRun {
   nextPollTime: number;
@@ -8,18 +8,14 @@ interface PollRun {
 }
 
 async function exchange(
-  endpoint: string,
-  room: string,
+  client: RendezqueueClient,
   message: Message,
 ): Promise<Message | null> {
-  const body = encodeRequest(message, room, 7);
-  const bodyBytes = new TextEncoder().encode(body).length;
-  if (bodyBytes > REQUEST_LIMIT) {
-    throw new Error("not sent: request exceeds 1 MiB; frozen batch remains retained");
-  }
+  const { url, room, b64 } = client;
+  const body = encodePublication(message, room, b64);
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = await fetch(url, {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
@@ -113,16 +109,12 @@ export class HttpTransport {
 
   wake(): void {
     const run = this.run;
-    if (run !== null && !this.client.is_polling && this.inputReady()) {
+    if (run !== null && !this.client.is_polling && this.core.inputReady) {
       run.nextPollTime = Math.min(
         run.nextPollTime, Math.max(performance.now(), run.nextRetryTime),
       );
       this.schedule(run);
     }
-  }
-
-  private inputReady(): boolean {
-    return this.core.peer !== "" && this.core.batch === null && this.core.queued.length > 0;
   }
 
   private clearTimer(): void {
@@ -157,14 +149,14 @@ export class HttpTransport {
       const peer = this.core.peer;
       const previousAdvertised = this.core.previousAdvertised;
       const mode: Mode = this.readyMode ?? (
-        !this.inputReady() && this.previousNext && this.core.previous !== null
+        !this.core.inputReady && this.previousNext && this.core.previous !== null
           ? "previous" : "current"
       );
       this.readyMode = null;
       this.previousNext = mode === "current";
       packet = this.core.send(mode);
       if (packet === null) return;
-      const reply = await exchange(this.client.url, this.client.room, packet.request);
+      const reply = await exchange(this.client, packet.request);
       const completion = this.core.accept(packet, reply);
       successful = true;
       if (this.core.generation !== generation) {
@@ -197,7 +189,7 @@ export class HttpTransport {
           run.nextPollTime = run.nextRetryTime;
         } else {
           run.nextRetryTime = 0;
-          run.nextPollTime = this.readyMode !== null || this.inputReady()
+          run.nextPollTime = this.readyMode !== null || this.core.inputReady
             ? now : now + this.client.poll_interval_ms;
         }
         this.schedule(run);

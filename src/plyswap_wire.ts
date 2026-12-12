@@ -357,6 +357,16 @@ export function encodeRequest(
   return JSON.stringify(obj);
 }
 
+/** Check the actual wire size including JSON escaping and unflagged Latin-1 bytes. */
+export function encodePublication(message: Message, room: string, flags: number): string {
+  const body = encodeRequest(message, room, flags);
+  if (body.length > REQUEST_LIMIT ||
+      (flags !== 7 && new TextEncoder().encode(body).length > REQUEST_LIMIT)) {
+    throw new Error("not sent: request exceeds 1 MiB; frozen batch remains retained");
+  }
+  return body;
+}
+
 export function encodeResponse(
   response: PlySwapResponse,
   flags = 0,

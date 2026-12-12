@@ -6,15 +6,14 @@
  * Endpoint and room are fixed for this retained client's lifetime.
  *
  * Values are strings carrying bytes via Latin-1, matching the wire
- * convention (flagged bytes use base64). The client always sends b64=7.
+ * convention (flagged bytes use base64). The default is b64=7.
  */
 
 import { Message } from "./plyswap.js";
 import { HttpTransport } from "./http_client.js";
 import {
-  REQUEST_LIMIT,
   byteString,
-  encodeRequest,
+  encodePublication,
 } from "./plyswap_wire.js";
 
 type Mode = "current" | "previous";
@@ -86,6 +85,10 @@ class ClientState {
     }
   }
 
+  get inputReady(): boolean {
+    return this.peer !== "" && this.batch === null && this.queued.length > 0;
+  }
+
   private current(): Message {
     const values = this.peer !== "" ? (this.batch ?? []) : [];
     return new Message({
@@ -134,7 +137,7 @@ class ClientState {
     let request: Message;
     if (mode === "current") {
       this.id(this.generation + 1); // Check before freezing any queued input.
-      if (this.peer !== "" && this.batch === null && this.queued.length > 0) {
+      if (this.inputReady) {
         this.batch = this.queued;
         this.queued = [];
         this.currentCached = false;
@@ -291,12 +294,15 @@ interface RendezqueueClientInit {
   on_data: (data: string[]) => void;
   on_error?: (error: any) => void;
   poll_interval_ms?: number;
+  /** Base64 bitmap: values=1, IDs=2, room=4. Zero keeps ASCII traffic readable. */
+  b64?: number;
 }
 
 class RendezqueueClient {
   readonly url: string;
   readonly room: string;
   readonly hue: string;
+  readonly b64: number;
   on_data: (data: string[]) => void;
   on_error: (error: any) => void;
   private pollIntervalMs!: number;
@@ -313,24 +319,21 @@ class RendezqueueClient {
     on_data,
     on_error = console.error,
     poll_interval_ms = 2000,
+    b64 = 7,
   }: RendezqueueClientInit) {
     checkEndpoint(url);
     if (room === "") {
       throw new Error("room must not be empty");
     }
-    if (
-      new TextEncoder().encode(encodeRequest(new Message({ self: "\x00" }), room, 7)).length >
-      REQUEST_LIMIT
-    ) {
-      throw new Error("room exceeds request envelope limit");
-    }
+    this.core = new ClientState(`${hue}-${randomSuffix()}`);
+    encodePublication(new Message({ self: this.core.selfId }), room, b64);
+    this.b64 = b64;
     this.url = url;
     this.room = room;
     this.hue = hue;
     this.on_data = on_data;
     this.on_error = on_error;
     this.poll_interval_ms = poll_interval_ms;
-    this.core = new ClientState(`${hue}-${randomSuffix()}`);
     this.transport = new HttpTransport(this, this.core);
   }
 

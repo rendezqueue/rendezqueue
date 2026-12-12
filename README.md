@@ -6,7 +6,8 @@ The service acts as a data broker, but has fairly tight limits on how much data 
 It's enough to exchange a WebRTC offer and answer!
 
 The default protocol is PlySwap at `/`: JSON with `room`, `self`, `peer`, `next`, and `values`, plus an optional `b64` bitmap (values=1, IDs=2, room=4; unflagged bytes use Latin-1, flagged bytes use base64).
-The client library pins one endpoint and room for its lifetime and always sends `b64=7`.
+The client library pins one endpoint and room for its lifetime and defaults to `b64=7`.
+Set `b64: 0` to see readable ASCII frames in DevTools.
 
 ## Demo
 

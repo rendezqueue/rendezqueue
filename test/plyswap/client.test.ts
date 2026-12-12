@@ -190,6 +190,13 @@ test("retains a frozen batch and queued tail through reference expiry", () => {
   assert.equal(client.currentAdvertised, true);
 });
 
+test("unflagged Latin-1 room names must fit the UTF-8 request budget", () => {
+  assert.throws(() => new RendezqueueClient({
+    url: "http://localhost/", room: "ÿ".repeat(512 * 1024), b64: 0, hue: "alice",
+    on_data: () => assert.fail(),
+  }), /exceeds 1 MiB/);
+});
+
 test("rejects non-byte input before it enters the retained queue", () => {
   const client = new ClientState("a");
   client.enqueue("\u0000\u00ff");
