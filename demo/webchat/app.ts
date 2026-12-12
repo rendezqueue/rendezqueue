@@ -7,12 +7,6 @@ interface ChatMessage {
   timestamp: string;
 }
 
-interface IncomingMessage {
-  sender: string;
-  text: string;
-  timestamp: string;
-}
-
 // --- DOM Elements ---
 const chatLog = document.getElementById("chat-log");
 const chatForm = document.getElementById("chat-form");
@@ -24,7 +18,7 @@ let client: RendezqueueClient;
 
 // --- Chat Logic ---
 
-function appendMessage(msg: ChatMessage | IncomingMessage, type: string): void {
+function appendMessage(msg: ChatMessage, type: string): void {
   if (!chatLog) return;
   const messageEl = document.createElement("div");
   messageEl.classList.add("message", type);
@@ -36,7 +30,7 @@ function appendMessage(msg: ChatMessage | IncomingMessage, type: string): void {
 
 function on_data(messages: string[]): void {
   messages.forEach(msgStr => {
-    const msg = JSON.parse(msgStr) as IncomingMessage;
+    const msg = JSON.parse(msgStr) as ChatMessage;
     appendMessage(msg, "theirs");
   });
 }
@@ -56,9 +50,11 @@ function sendMessage(event: Event): void {
     timestamp: timestamp,
   };
 
+  // JSON escapes keep existing byte-string peers compatible with Unicode text.
+  const body = JSON.stringify(message).replace(/[Ā-￿]/g,
+    unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"));
+  client.send(body);
   appendMessage(message, "mine");
-
-  client.send(JSON.stringify(message));
 
   messageInput.value = "";
 }
