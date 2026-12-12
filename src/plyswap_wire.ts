@@ -106,7 +106,7 @@ function parseObject(
 ): JsonObj {
   const text = toUtf8(body);
   // Reject duplicate top-level fields before JSON.parse keeps the last one.
-  rejectDuplicateTopLevelKeys(text);
+  checkTopLevelFields(text);
   let obj: unknown;
   try {
     obj = JSON.parse(text);
@@ -142,8 +142,8 @@ function parseObject(
   return record;
 }
 
-/** Top-level duplicate keys, e.g. {"self":"YQ","self":"Yg"}. */
-function rejectDuplicateTopLevelKeys(text: string): void {
+/** Check field spelling before JSON.parse discards duplicates and number syntax. */
+function checkTopLevelFields(text: string): void {
   let i = 0;
   const n = text.length;
   const skipWs = (): void => {
@@ -268,6 +268,13 @@ function rejectDuplicateTopLevelKeys(text: string): void {
       throw new InvalidWireError("duplicate field");
     }
     seen.add(key);
+    if (key === "b64") {
+      skipWs();
+      // The bitmap is a single unsigned digit, not e.g. 1e0 or -0.
+      if (!/^[0-7][,}\t\r\n ]/.test(text.slice(i, i + 2))) {
+        throw new InvalidWireError("invalid b64 bitmap");
+      }
+    }
     if (!skipValue()) return;
     expectKey = false;
   }

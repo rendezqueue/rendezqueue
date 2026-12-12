@@ -168,6 +168,12 @@ describe("plyswap wire", () => {
     });
   }
 
+  it("requires a literal unsigned bitmap digit even when JSON.parse would round it", () => {
+    for (const token of ["-0", "1.0", "1e0", "1.00000000000000001"]) {
+      assert.throws(() => decodeMessage(`{"self":"a","b64":${token}}`), InvalidWireError);
+    }
+  });
+
   for (const flags of [true, false, -1, 8, null, "3"]) {
     it(`rejects bitmap ${JSON.stringify(flags)}`, () => {
       assert.throws(
