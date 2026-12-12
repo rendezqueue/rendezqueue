@@ -163,7 +163,7 @@ function handle_request_cb(req: http.IncomingMessage, res: http.ServerResponse):
       client_js_urlpath = `/${prefix}/src/client.js`;
     }
 
-    const client_modules = ["client.js", "plyswap.js", "plyswap_wire.js", "tryswap_client.js"];
+    const client_modules = ["client.js", "http_client.js", "plyswap.js", "plyswap_wire.js", "tryswap_client.js"];
     const client_dir = client_js_urlpath.slice(0, -"client.js".length);
     const client_module = client_modules.find(name => req_urlpath === client_dir + name);
     if (client_module) {

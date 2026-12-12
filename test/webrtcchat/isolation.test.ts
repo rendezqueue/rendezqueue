@@ -1,3 +1,4 @@
+import { clientFiles } from "../client_files.js";
 import { spawn, ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
@@ -14,7 +15,6 @@ const webrtcchat_app = path.resolve(process.cwd(), "dist/demo/webrtcchat/app.js"
 const webchat_index = path.resolve(process.cwd(), "demo/webchat/index.html");
 const webchat_app = path.resolve(process.cwd(), "dist/demo/webchat/app.js");
 
-const client_js = path.resolve(process.cwd(), "dist/src/client.js");
 
 async function waitForFile(filepath: string): Promise<void> {
   while (true) {
@@ -84,9 +84,7 @@ test("webrtcchat vs webrtcchat isolation test", async ({ context }) => {
     const files: Record<string, string> = {
       "/webrtcchat/index.html": webrtcchat_index,
       "/webrtcchat/app.js": webrtcchat_app,
-      "/src/client.js": client_js,
-      "/src/plyswap.js": path.resolve(process.cwd(), "dist/src/plyswap.js"),
-      "/src/plyswap_wire.js": path.resolve(process.cwd(), "dist/src/plyswap_wire.js"),
+      ...clientFiles,
     };
     http_server = createStaticServer(files);
     await new Promise<void>(resolve => http_server?.listen(0, "127.0.0.1", resolve));
@@ -160,9 +158,7 @@ test("webchat vs webrtcchat isolation test", async ({ context }) => {
       "/webchat/app.js": webchat_app,
       "/webrtcchat/index.html": webrtcchat_index,
       "/webrtcchat/app.js": webrtcchat_app,
-      "/src/client.js": client_js,
-      "/src/plyswap.js": path.resolve(process.cwd(), "dist/src/plyswap.js"),
-      "/src/plyswap_wire.js": path.resolve(process.cwd(), "dist/src/plyswap_wire.js"),
+      ...clientFiles,
     };
     http_server = createStaticServer(files);
     await new Promise<void>(resolve => http_server?.listen(0, "127.0.0.1", resolve));

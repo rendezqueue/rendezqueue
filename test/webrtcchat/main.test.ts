@@ -1,3 +1,4 @@
+import { clientFiles } from "../client_files.js";
 import { spawn, ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
@@ -9,7 +10,6 @@ import { test, expect } from "playwright/test";
 const nodejson_server_filepath = path.resolve(process.cwd(), "dist/src/server/main.js");
 const index_html_filepath = path.resolve(process.cwd(), "demo/webrtcchat/index.html");
 const app_js_filepath = path.resolve(process.cwd(), "dist/demo/webrtcchat/app.js");
-const client_js_filepath = path.resolve(process.cwd(), "dist/src/client.js");
 
 async function waitForFile(filepath: string): Promise<void> {
   while (true) {
@@ -78,9 +78,7 @@ test("webrtcchat scenario", async ({ context }) => {
     const webrtcchat_files: Record<string, string> = {
       "/index.html": index_html_filepath,
       "/app.js": app_js_filepath,
-      "/src/client.js": client_js_filepath,
-      "/src/plyswap.js": path.resolve(process.cwd(), "dist/src/plyswap.js"),
-      "/src/plyswap_wire.js": path.resolve(process.cwd(), "dist/src/plyswap_wire.js"),
+      ...clientFiles,
     };
     http_server = createStaticServer(webrtcchat_files);
     await new Promise<void>(resolve => http_server?.listen(0, "127.0.0.1", resolve));
