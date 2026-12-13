@@ -9,6 +9,9 @@ The default protocol is PlySwap at `/`: JSON with `room`, `self`, `peer`, `next`
 The client library pins one endpoint and room for its lifetime and defaults to `b64=7`.
 Set `b64: 0` to see readable ASCII frames in DevTools.
 
+`RendezqueueClient` selects its transport from the endpoint URL: `http:`/`https:` polls, `ws:`/`wss:` receives pushes.
+See [doc/websocket.md](doc/websocket.md) for implementation details.
+
 ## Demo
 
 Spin up a server that hosts some demo chat apps that rely on the Rendezqueue API.

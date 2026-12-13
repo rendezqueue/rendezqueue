@@ -148,22 +148,7 @@ export class PlySwap {
       if (!this.rows.has(self)) {
         this.put(new Record({ self }));
       }
-      const boundRow = this.rows.get(self) as Record;
-      let bound = boundRow.peer;
-      if (bound === "") {
-        const reversed = [...this.rows.values()].reverse();
-        for (const row of reversed) {
-          if (
-            row.self !== self &&
-            (row.peer === "" || row.peer === self)
-          ) {
-            bound = row.self;
-            break;
-          }
-        }
-        bound = bound ?? "";
-      }
-      return new Message({ self, peer: bound });
+      return this.reply(self, peer);
     }
 
     if (self === peer || request.next === self || request.next === peer) {
@@ -185,6 +170,23 @@ export class PlySwap {
     this.put(
       new Record({ self, peer, next, values: request.values.slice() }),
     );
+    return this.reply(self, peer);
+  }
+
+  /** Read the reply to an already admitted request without publishing again. */
+  reply(self: string, peer: string): Message {
+    if (peer === "") {
+      let bound = this.rows.get(self)?.peer ?? "";
+      if (bound === "") {
+        for (const row of [...this.rows.values()].reverse()) {
+          if (row.self !== self && (row.peer === "" || row.peer === self)) {
+            bound = row.self;
+            break;
+          }
+        }
+      }
+      return new Message({ self, peer: bound });
+    }
     const other = this.rows.get(peer);
     if (other !== undefined && other.peer === self && other.next !== "") {
       return new Message({

@@ -2,7 +2,7 @@
  * PlySwap client library.
  *
  * This library encapsulates retained snapshots, generation-scoped IDs and
- * polling. It calls back to application code when the peer's batch arrives.
+ * HTTP polling or WebSocket push. It calls back to application code when the peer's batch arrives.
  * Endpoint and room are fixed for this retained client's lifetime.
  *
  * Values are strings carrying bytes via Latin-1, matching the wire
@@ -11,6 +11,7 @@
 
 import { Message } from "./plyswap.js";
 import { HttpTransport } from "./http_client.js";
+import { SocketTransport } from "./ws_client.js";
 import {
   byteString,
   encodePublication,
@@ -29,11 +30,6 @@ export interface ClientCompletion {
 }
 
 const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
-
-function randomSuffix(): string {
-  return Math.random().toString(36).substring(2, 10) +
-    Math.random().toString(36).substring(2, 10);
-}
 
 class ClientState {
   readonly namespace: string;
@@ -121,7 +117,17 @@ class ClientState {
     }
   }
 
-  send(mode: Mode): Packet | null {
+  prepareCurrent(): Message {
+    this.id(this.generation + 1); // Check before freezing any queued input.
+    if (this.inputReady) {
+      this.batch = this.queued;
+      this.queued = [];
+      this.currentCached = false;
+    }
+    return this.current();
+  }
+
+  send(mode: Mode, allowReference = true): Packet | null {
     if (mode !== "current" && mode !== "previous") {
       throw new Error("invalid PlySwap attempt mode");
     }
@@ -134,21 +140,10 @@ class ClientState {
     if (this.nextAttempt >= MAX_COUNTER) {
       throw new Error("PlySwap attempt counter exhausted");
     }
-    let request: Message;
-    if (mode === "current") {
-      this.id(this.generation + 1); // Check before freezing any queued input.
-      if (this.inputReady) {
-        this.batch = this.queued;
-        this.queued = [];
-        this.currentCached = false;
-      }
-      request = this.current();
-    } else {
-      request = this.previous as Message;
-    }
+    let request = mode === "current" ? this.prepareCurrent() : this.previous as Message;
     const slot = this.slot(request);
     if (
-      slot !== null &&
+      allowReference && slot !== null &&
       this.hint(slot) &&
       request.values.length > 0 &&
       request.peer !== ""
@@ -209,20 +204,7 @@ class ClientState {
       this.currentAdvertised = true;
     }
     if (request.peer === "") {
-      if (
-        reply !== null &&
-        reply.peer !== "" &&
-        reply.next === "" &&
-        this.previous === null &&
-        this.peer === "" &&
-        this.generation === 0 &&
-        request.equals(this.current()) &&
-        reply.self === request.self &&
-        reply.peer !== request.self
-      ) {
-        this.peer = reply.peer;
-      }
-      return null;
+      return reply && request.equals(this.current()) ? this.observe(reply) : null;
     }
     const slot = this.slot(request);
     if (slot === null) {
@@ -242,8 +224,25 @@ class ClientState {
     }
     if (slot === "previous") {
       this.previousAdvertised = true;
+      return null;
     }
-    if (slot === "current" && reply.next !== "") {
+    return this.observe(reply);
+  }
+
+  /** A reply describes this generation, not admission of any particular send. */
+  observe(reply: Message): ClientCompletion | null {
+    if (this.active || reply.self !== this.selfId) return null;
+    this.currentAdvertised = true;
+    if (!reply.peer && !reply.next) return null;
+    const request = this.current();
+    if (request.peer === "") {
+      if (reply.peer !== "" && reply.next === "" && this.previous === null && this.peer === "" &&
+        this.generation === 0 && reply.peer !== request.self) {
+        this.peer = reply.peer;
+      }
+      return null;
+    }
+    if (reply.next !== "" && reply.peer === "") {
       const generation = this.generation + 1;
       const ownNext = this.id(generation);
       if (reply.next === ownNext) {
@@ -268,23 +267,19 @@ class ClientState {
   }
 }
 
-function checkEndpoint(endpoint: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(endpoint);
-  } catch {
-    throw new Error("absolute HTTP(S) endpoint without query/fragment required");
-  }
+function transportFor(endpoint: string): "http" | "ws" {
+  const parsed = new URL(endpoint);
   if (
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    !["http:", "https:", "ws:", "wss:"].includes(parsed.protocol) ||
     parsed.hostname === "" ||
     endpoint.includes("?") ||
     endpoint.includes("#") ||
     parsed.username !== "" ||
     parsed.password !== ""
   ) {
-    throw new Error("absolute HTTP(S) endpoint without query/fragment required");
+    throw new Error("absolute HTTP(S) or WS(S) endpoint without credentials/query/fragment required");
   }
+  return parsed.protocol === "ws:" || parsed.protocol === "wss:" ? "ws" : "http";
 }
 
 interface RendezqueueClientInit {
@@ -308,7 +303,7 @@ class RendezqueueClient {
   private pollIntervalMs!: number;
 
   private readonly core: ClientState;
-  private readonly transport: HttpTransport;
+  private readonly transport: HttpTransport | SocketTransport;
   is_polling = false;
   is_stopped = true;
 
@@ -321,11 +316,11 @@ class RendezqueueClient {
     poll_interval_ms = 2000,
     b64 = 7,
   }: RendezqueueClientInit) {
-    checkEndpoint(url);
+    const transport = transportFor(url);
     if (room === "") {
       throw new Error("room must not be empty");
     }
-    this.core = new ClientState(`${hue}-${randomSuffix()}`);
+    this.core = new ClientState(`${hue}-${crypto.getRandomValues(new Uint32Array(4)).join("-")}`);
     encodePublication(new Message({ self: this.core.selfId }), room, b64);
     this.b64 = b64;
     this.url = url;
@@ -334,9 +329,10 @@ class RendezqueueClient {
     this.on_data = on_data;
     this.on_error = on_error;
     this.poll_interval_ms = poll_interval_ms;
-    this.transport = new HttpTransport(this, this.core);
+    this.transport = transport === "ws" ? new SocketTransport(this, this.core) : new HttpTransport(this, this.core);
   }
 
+  /** The server has seen this generation, not necessarily its latest batch. */
   get currentAdvertised(): boolean {
     return this.core.currentAdvertised;
   }
@@ -370,7 +366,7 @@ class RendezqueueClient {
   }
 
   async _poll(): Promise<void> {
-    await this.transport.poll();
+    if (this.transport instanceof HttpTransport) await this.transport.poll();
   }
 }
 

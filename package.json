@@ -1,9 +1,13 @@
 {
   "type": "module",
+  "dependencies": {
+    "ws": "8.23.2"
+  },
   "devDependencies": {
     "@bazel/buildifier": "^6.4.0",
     "@sxproto/sxpb": "github:sxproto/sxpb-js#3919164d8672a16606ad625ffd51fa77a7a25afe",
     "@types/node": "^22.10.6",
+    "@types/ws": "8.18.2",
     "eslint": "^9.35.0",
     "eslint-plugin-jsonc": "^2.20.1",
     "npm-run-all2": "^8.0.4",

@@ -1,150 +1,61 @@
 import { strict as assert } from "assert";
-import { spawn, ChildProcess } from "child_process";
-import fs from "fs";
-import path from "path";
-import process from "node:process";
-import os from "node:os";
-import { fileURLToPath } from "url";
-import { test, vi } from "vitest";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { onTestFinished, test, vi } from "vitest";
 import * as http from "node:http";
-import { once } from "node:events";
+import { EventEmitter, on, once } from "node:events";
 import { gzipSync } from "node:zlib";
 import { RendezqueueClient, ClientState } from "../../src/client.js";
 import { Message } from "../../src/plyswap.js";
 import { PlySwapCache } from "../../src/plyswap_cache.js";
 import { RESPONSE_LIMIT, REJECTION, decodeRequest, encodeResponse } from "../../src/plyswap_wire.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+test.each(["http", "ws"])("HTTP + %s exchange two generations without pairing across rooms", async protocol => {
+  const main = fileURLToPath(new URL("../../dist/src/server/main.js", import.meta.url));
+  const server = spawn(process.execPath, [main]);
+  onTestFinished(() => {
+    server.kill();
+  });
+  const lines = createInterface({ input: server.stdout });
+  const [line] = await once(lines, "line");
+  lines.close();
+  const url = line.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
+  assert.ok(url, line);
 
-const server_path = path.join(__dirname, "../../dist/src/server/main.js");
-
-async function waitForFile(filePath: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    try {
-      if (fs.readFileSync(filePath, "utf8").trim() !== "") {
-        return;
-      }
-    } catch {
-      // ignore
-    }
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw new Error(`timed out waiting for ${filePath}`);
-}
-
-async function waitForMessages(received: string[], count: number): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (received.length >= count) {
-      return;
-    }
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw new Error(`timed out waiting for ${count} messages (got ${received.length})`);
-}
-
-async function main(): Promise<void> {
-  const tmpDir = process.env.TEST_TMPDIR || os.tmpdir();
-  const portFile = path.join(tmpDir, `plyswap_client_portfile.${process.pid}`);
-  try {
-    fs.unlinkSync(portFile);
-  } catch {
-    // ignore
-  }
-
-  let server: ChildProcess | undefined;
-  let alice: RendezqueueClient | undefined;
-  let bob: RendezqueueClient | undefined;
-  try {
-    // Default server: PlySwap at /.
-    server = spawn(
-      process.execPath,
-      [server_path, "--http_port=0", `--o-http-port=${portFile}`, "--http_host=127.0.0.1"],
-      { stdio: "ignore" },
-    );
-    await waitForFile(portFile);
-    const port = fs.readFileSync(portFile, "utf8").trim();
-    const backend_url = `http://127.0.0.1:${port}/`;
-    const room = "test-room-" + Math.random();
-
-    const alice_received: string[] = [];
-    const bob_received: string[] = [];
-    const alice_deliveries: string[][] = [];
-    const bob_deliveries: string[][] = [];
-    alice = new RendezqueueClient({
-      url: backend_url,
-      room,
-      hue: "Alice",
-      on_data: data => {
-        alice_received.push(...data);
-        alice_deliveries.push(data);
-      },
-      poll_interval_ms: 200,
+  function peer(hue: string, endpoint: string, room = "chat") {
+    const events = new EventEmitter();
+    const batches = on(events, "batch");
+    const client = new RendezqueueClient({
+      url: endpoint, room, hue, poll_interval_ms: 20,
+      on_error: error => events.emit("error", error),
+      on_data: values => events.emit("batch", values),
     });
-    bob = new RendezqueueClient({
-      url: backend_url,
-      room,
-      hue: "Bob",
-      on_data: data => {
-        bob_received.push(...data);
-        bob_deliveries.push(data);
-      },
-      poll_interval_ms: 200,
-    });
-    alice.start();
-    bob.start();
-
-    alice.send("A1");
-    alice.send("A2");
-    bob.send("B1");
-
-    await waitForMessages(bob_received, 2);
-    assert.deepStrictEqual(bob_deliveries, [["A1", "A2"]]);
-    await waitForMessages(alice_received, 1);
-    assert.deepStrictEqual(alice_deliveries, [["B1"]]);
-
-    // Second generation both ways.
-    bob.send("B2");
-    alice.send("A3");
-    await waitForMessages(alice_received, 2);
-    assert.deepStrictEqual(alice_deliveries[1], ["B2"]);
-    await waitForMessages(bob_received, 3);
-    assert.deepStrictEqual(bob_deliveries[1], ["A3"]);
-
-    // Isolation: a client in another room hears nothing.
-    const outsider_received: string[] = [];
-    const outsider = new RendezqueueClient({
-      url: backend_url,
-      room: room + "-other",
-      hue: "Eve",
-      on_data: data => {
-        outsider_received.push(...data);
-      },
-      poll_interval_ms: 200,
-    });
-    outsider.start();
-    try {
-      outsider.send("hello?");
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      assert.deepStrictEqual(outsider_received, []);
-    } finally {
-      outsider.stop();
-    }
-  } finally {
-    if (alice) alice.stop();
-    if (bob) bob.stop();
-    if (server) {
-      server.kill();
-    }
-    try {
-      fs.unlinkSync(portFile);
-    } catch {
-      // ignore
-    }
+    onTestFinished(() => client.stop());
+    return { client, read: async () => (await batches.next()).value[0] };
   }
-}
 
-test("plyswap client integration", main);
+  // Leave a tempting opening in another room before either chat client starts.
+  const outsider = peer("Eve", url, "other");
+  outsider.client.send("hello?");
+  await outsider.client._poll();
+  assert.ok(outsider.client.currentAdvertised);
+
+  const alice = peer("Alice", url);
+  const bob = peer("Bob", url.replace("http:", protocol + ":"));
+  alice.client.send("A1");
+  alice.client.send("A2");
+  bob.client.send("B1");
+  alice.client.start();
+  bob.client.start();
+  assert.deepEqual(await bob.read(), ["A1", "A2"]);
+  assert.deepEqual(await alice.read(), ["B1"]);
+
+  bob.client.send("B2");
+  alice.client.send("A3");
+  assert.deepEqual(await alice.read(), ["B2"]);
+  assert.deepEqual(await bob.read(), ["A3"]);
+});
 
 test("retains a frozen batch and queued tail through reference expiry", () => {
   let now = 0;
@@ -192,7 +103,7 @@ test("retains a frozen batch and queued tail through reference expiry", () => {
 
 test("unflagged Latin-1 room names must fit the UTF-8 request budget", () => {
   assert.throws(() => new RendezqueueClient({
-    url: "http://localhost/", room: "ÿ".repeat(512 * 1024), b64: 0, hue: "alice",
+    url: "ws://localhost/", room: "ÿ".repeat(512 * 1024), b64: 0, hue: "alice",
     on_data: () => assert.fail(),
   }), /exceeds 1 MiB/);
 });

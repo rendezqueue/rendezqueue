@@ -25,6 +25,7 @@ COPY dist/src/*.js ./
 WORKDIR /app/server
 COPY dist/src/ ./src/
 COPY src/server/package.json ./package.json
+COPY node_modules/ws/ ./node_modules/ws/
 
 WORKDIR /app
 COPY pkg/rendezqueue.com/entrypoint.sh ./
