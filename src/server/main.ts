@@ -208,7 +208,18 @@ function handle_request_cb(req: http.IncomingMessage, res: http.ServerResponse):
 
 
 var server = http.createServer(handle_request_cb);
-attachPlySwapSockets(server, http_path, plyswap_cache);
+const stopSockets = attachPlySwapSockets(server, http_path, plyswap_cache);
+
+// Node is PID 1 in the API container. Stop upgraded sockets explicitly;
+// server.closeAllConnections() only covers HTTP.
+function shutdown() {
+  stopSockets();
+  server.close();
+  setTimeout(() => server.closeAllConnections(), 5000).unref();
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
+
 const sweep_interval = setInterval(() => plyswap_cache.sweep(), 1000);
 sweep_interval.unref();
 server.once("close", () => clearInterval(sweep_interval));
