@@ -4,10 +4,10 @@ This shows exactly how the https://rendezqueue.com/plyswap JSON endpoint is set 
 
 ## Build
 
+From `pkg/rendezqueue.com/`, install dependencies and compile TypeScript code before building the image.
+
 ```shell
-# Ensure this project's dist/ is up to date.
-( cd ../.. ; npm run build )
-# Create an image named rendezqueue_dot_com.
+(cd ../.. && npm install && npm run build)
 docker compose build
 ```
 
