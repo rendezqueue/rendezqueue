@@ -112,10 +112,8 @@ describe("plyswap cache traces", () => {
 describe("plyswap fixture shape", () => {
   it("keeps packets explicit and ordered", () => {
     const order = ["b64", "room", "self", "peer", "next", "values"];
-    const files = [
-      ...fs.readdirSync(scenarioDir).map(f => path.join(scenarioDir, f)),
-      ...fs.readdirSync(cacheDir).map(f => path.join(cacheDir, f)),
-    ];
+    const files = [scenarioDir, cacheDir, path.join(__dirname, "websocket")]
+      .flatMap(dir => fs.readdirSync(dir).map(file => path.join(dir, file)));
     for (const file of files) {
       const source = fs.readFileSync(file, "utf8");
       const fixture = SxPB.parse(source) as any;
